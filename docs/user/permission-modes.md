@@ -13,6 +13,16 @@ Configure the default for new threads in **Settings → Threads → New threads 
 
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
+## T3 Code's own tools
+
+Agents also get T3 Code's tools, such as the browser, threads, delegated tasks, and pull requests. A few only look or report: listing threads, projects, worktrees, preview tabs, widgets, and scheduled tasks; reading environment and theme details; waiting for a thread and reading the result it returned; and reporting to their own thread. Whether an agent asks before using a T3 Code tool depends on the provider:
+
+- **Claude**: Runs those few unasked in every mode. Any other T3 Code tool asks in **Supervised** and **Auto-accept edits**, goes through Claude's review in **Auto**, and runs unasked in **Full access**. Plan mode also asks before tools that act.
+- **Antigravity**: When Antigravity requests approval for a T3 Code tool, T3 Code allows those few in **Auto** and **Auto-accept edits** and passes the rest on to you.
+- **Other providers**: The provider decides which T3 Code tools to ask about. Codex applies its own approval rules. Grok Build can't show an approval request at all, so **Supervised** does not stop it from using a T3 Code tool.
+
+A thread that nobody is watching, such as a scheduled task in **Supervised**, waits at any approval it raises until you answer.
+
 ## Remembering T3 Code tool approvals
 
 When Codex asks to run a built-in T3 Code tool, such as starting a delegate, choose **Always allow in this project** to remember your approval for that tool and Codex instance. New threads in the same project use the saved approval.

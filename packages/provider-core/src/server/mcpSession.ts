@@ -21,6 +21,30 @@ export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
 );
 
+/**
+ * T3 tools that skip the thread's permission mode: they only read T3's records, wait, or report to
+ * their own thread. Whatever its annotations say, keep out a tool that acts, can send data out, or
+ * returns files or other threads' messages. `t3_thread_wait` returns only a result that thread
+ * submitted for its callers.
+ */
+export const T3_PREAPPROVED_MCP_TOOLS: ReadonlyArray<string> = [
+  "list_scheduled_tasks",
+  "send_to_user",
+  "t3_background_wait",
+  "t3_environment_links",
+  "t3_environment_read",
+  "t3_preview_list",
+  "t3_project_list",
+  "t3_project_read",
+  "t3_submit_output",
+  "t3_theme_read",
+  "t3_thread_list",
+  "t3_thread_wait",
+  "t3_widget_list",
+  "t3_worktree_list",
+  "t3_worktree_status",
+];
+
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
 
 export function parseMcpToolExposureMode(

@@ -73,7 +73,10 @@ and permission claims match what the protocol can enforce.
 - **Attachments stay outside the project workspace.** Never copy uploads into the project tree to
   bypass a provider's sandbox or approval rules.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
-  keep turns working if that server is unreachable.
+  keep turns working if that server is unreachable. Pre-approve only `T3_PREAPPROVED_MCP_TOOLS`: a
+  provider's allow rule skips both its prompt and its automatic review. The list only limits what
+  T3 pre-approves: Codex decides for itself which MCP calls to ask about, and the Cursor SDK has no
+  interactive approvals, so there a T3 tool can act without asking.
 
 ## Model manifest
 

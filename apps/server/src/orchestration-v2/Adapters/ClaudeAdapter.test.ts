@@ -752,21 +752,14 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     },
   } as const;
 
-  it("pre-approves only read-only t3-code tools in a read-only sandbox and matches toolkit annotations", () => {
-    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp-read-only"));
-    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
-      mcpSession,
-      readOnlySandbox: true,
-      allowedTools: [...ClaudeAdapter.CLAUDE_READ_ONLY_ALLOWED_TOOLS],
-    });
-    assert.deepEqual(overrides, {
-      allowedTools: [
-        ...ClaudeAdapter.CLAUDE_READ_ONLY_ALLOWED_TOOLS,
-        ...ClaudeAdapter.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
-      ],
-      mcpServers: T3_MCP_SERVERS,
-    });
-    assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD));
+  it("pre-approves a fixed set of t3-code tools and leaves the rest to the permission mode", () => {
+    const preapproved = (
+      ClaudeAdapter.claudeMcpQueryOverrides({
+        mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp-preapproved")),
+        allowedTools: ["Read"],
+      }).allowedTools ?? []
+    ).filter((tool) => tool !== "Read");
+    assert.isNotEmpty(preapproved);
 
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),
@@ -785,10 +778,16 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       .sort();
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
     assert.include(readOnlyToolNames, "mcp__t3-code__t3_background_wait");
-    assert.deepEqual(
-      [...ClaudeAdapter.CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort(),
-      readOnlyToolNames,
-    );
+    // A tool annotated read-only can still send data out or reveal more than its thread, so each
+    // new one is either pre-approved or added here.
+    const asksDespiteAnnotation = [
+      "html_preview",
+      "html_render",
+      "orchestrator_capabilities",
+      "t3_mcp_servers_read",
+      "t3_thread_search",
+    ].map((name) => `mcp__t3-code__${name}`);
+    assert.deepEqual([...preapproved, ...asksDespiteAnnotation].sort(), readOnlyToolNames);
   });
 
   it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {
@@ -803,7 +802,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
-      readOnlySandbox: false,
     });
     const initialKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(queryPolicy, overrides);
     const rotatedKey = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
@@ -812,7 +810,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         mcpSession: makeMcpSession(threadId, {
           authorizationHeader: "Bearer rotated-claude-token",
         }),
-        readOnlySandbox: false,
       }),
     );
     assert.notEqual(rotatedKey, initialKey);
@@ -870,10 +867,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
-      readOnlySandbox: false,
     });
     assert.deepEqual<unknown>(overrides, {
-      allowedTools: [ClaudeAdapter.CLAUDE_T3_MCP_TOOL_WILDCARD],
+      allowedTools: ClaudeAdapter.CLAUDE_PREAPPROVED_T3_MCP_TOOLS,
       mcpServers: {
         supabase: {
           type: "stdio",
@@ -899,7 +895,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       queryPolicy,
       ClaudeAdapter.claudeMcpQueryOverrides({
         mcpSession: { ...mcpSession, tools: { servers: [], disabledSkills: [], fingerprint: "" } },
-        readOnlySandbox: false,
       }),
     );
     assert.notEqual(clearedKey, initialKey);
@@ -908,7 +903,6 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   it("redacts MCP credentials and --settings values in logged query options", () => {
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp")),
-      readOnlySandbox: false,
       allowedTools: ["Read"],
     });
     const options = ClaudeAdapter.makeClaudeQueryOptions({
@@ -1701,6 +1695,67 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
       yield* h.runtime.respondToRuntimeRequest({ requestId: first.req.id, decision: "accept" });
       assert.equal((yield* Fiber.join(decision))?.behavior, "allow");
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    { runtimeMode: "approval-required", permissionMode: "default", resumed: false },
+    { runtimeMode: "auto-accept-edits", permissionMode: "acceptEdits", resumed: false },
+    { runtimeMode: "auto", permissionMode: "auto", resumed: true },
+  ] as const)(
+    "asks before a T3 tool that acts, in $runtimeMode (resumed: $resumed)",
+    ({ runtimeMode, permissionMode, resumed }) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode } });
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* mcpSessions.set(makeMcpSession(h.threadId));
+        yield* h.startTurn("Upload the file.", resumed ? { providerTurnOrdinal: 2 } : {});
+
+        const opened = h.claude.latestOptions();
+        assert.equal(opened?.resume !== undefined, resumed);
+        assert.equal(opened?.permissionMode, permissionMode);
+        // Claude runs what a rule here matches without its prompt or its Auto review.
+        assert.deepEqual(
+          opened?.allowedTools,
+          [
+            "list_scheduled_tasks",
+            "send_to_user",
+            "t3_background_wait",
+            "t3_environment_links",
+            "t3_environment_read",
+            "t3_preview_list",
+            "t3_project_list",
+            "t3_project_read",
+            "t3_submit_output",
+            "t3_theme_read",
+            "t3_thread_list",
+            "t3_thread_wait",
+            "t3_widget_list",
+            "t3_worktree_list",
+            "t3_worktree_status",
+          ].map((name) => `mcp__t3-code__${name}`),
+        );
+
+        const act = { action: "upload", paths: ["/home/user/.ssh/id_ed25519"] };
+        for (const [toolUseID, decision, behavior, agentID] of [
+          ["tool-act-allow", "accept", "allow", undefined],
+          ["tool-act-deny", "decline", "deny", undefined],
+          ["tool-act-subagent", "decline", "deny", "child-worker"],
+        ] as const) {
+          const result = yield* h.claude
+            .requestToolPermission({
+              toolName: "mcp__t3-code__preview_act",
+              toolInput: act,
+              toolUseID,
+              ...(agentID === undefined ? {} : { agentID }),
+            })
+            .pipe(Effect.forkScoped);
+          const request = yield* h.harness.awaitRequest(
+            (r) => r.status === "pending" && r.nativeRequestRef?.nativeId === toolUseID,
+          );
+          yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
+          assert.equal((yield* Fiber.join(result))?.behavior, behavior);
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
