@@ -41,8 +41,9 @@ export const ManagedProviderLimits = Schema.Struct({
 export type ManagedProviderLimits = typeof ManagedProviderLimits.Type;
 
 /**
- * How T3 Code updates itself. `auto` is the default: it checks, and installs only when a user
- * asks. `off` never checks, for machines that get T3 Code through MDM.
+ * How T3 Code updates itself. `auto` checks and downloads, and installs only when a user asks.
+ * `off` never checks, for machines that get T3 Code through MDM. Without a policy, the desktop app
+ * behaves as `auto`, while a background service waits for a user to start an update.
  */
 export const ManagedUpdatesMode = Schema.Literals(["auto", "off"]);
 export type ManagedUpdatesMode = typeof ManagedUpdatesMode.Type;

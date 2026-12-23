@@ -266,6 +266,41 @@ it.layer(NodeServices.layer)("server self update", (it) => {
     }),
   );
 
+  it.effect.each<{ name: string; policy: ManagedPolicyDocument | undefined }>([
+    { name: "without a policy", policy: undefined },
+    {
+      name: "with a policy that says nothing about updates",
+      policy: {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { maxRuntimeMode: "auto" },
+      },
+    },
+  ])("$name, updates only when asked", ({ policy }) =>
+    Effect.gen(function* () {
+      const contacted: string[] = [];
+      const { selfUpdate, order } = yield* makeHarness({
+        ...(policy === undefined ? {} : { policy }),
+        httpClient: releaseHttpClient([], []).pipe(
+          HttpClient.transform((response, request) => {
+            contacted.push(request.url);
+            return request.url.startsWith("https://api.github.com/")
+              ? Effect.succeed(
+                  HttpClientResponse.fromWeb(request, Response.json([{ tag_name: "v1.1.0" }])),
+                )
+              : response;
+          }),
+        ),
+      });
+      yield* TestClock.adjust("2 hours");
+      expect(contacted).toEqual([]);
+      expect(order).toEqual([]);
+
+      expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
+      expect(order).toEqual(["extract", "preflight", "accept"]);
+    }),
+  );
+
   it.effect("lets a user start an update, but only to stable without nightly", () =>
     Effect.gen(function* () {
       const { selfUpdate, order, urls } = yield* makeHarness({

@@ -124,7 +124,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 
 ### Updates
 
-- `mode`: `"auto"` or `"off"` (when updates are managed externally).
+- `mode`: `"auto"` lets the desktop app and background services check for and download updates in advance; a user still chooses when to install. `"off"` refuses every update (when updates are managed externally). Without a policy, the desktop app downloads in advance and a background service does not.
 - `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
 - `allowNightly: false`: Disables the nightly channel.
 
