@@ -19,6 +19,7 @@ Agents also get T3 Code's tools, such as the browser, threads, delegated tasks, 
 
 - **Claude**: Runs those few unasked in every mode. Any other T3 Code tool asks in **Supervised** and **Auto-accept edits**, goes through Claude's review in **Auto**, and runs unasked in **Full access**. Plan mode also asks before tools that act.
 - **Antigravity**: When Antigravity requests approval for a T3 Code tool, T3 Code allows those few in **Auto** and **Auto-accept edits** and passes the rest on to you.
+- **Pi**: Runs those few unasked in every mode. Any other T3 Code tool asks in every mode but **Full access**.
 - **Other providers**: The provider decides which T3 Code tools to ask about. Codex applies its own approval rules. Grok Build can't show an approval request at all, so **Supervised** does not stop it from using a T3 Code tool.
 
 A thread that nobody is watching, such as a scheduled task in **Supervised**, waits at any approval it raises until you answer.

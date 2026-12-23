@@ -21,7 +21,7 @@ Run your existing [Pi](https://pi.dev) (**0.84.3+**, Node.js **22.19+**) install
 
 ## Permission modes
 
-- **Supervised**: Asks before commands, file edits, and extension tools (reads proceed).
+- **Supervised**: Asks before commands, file edits, and extension tools (reads and [a few T3 Code tools](./permission-modes.md#t3-codes-own-tools) proceed).
 - **Auto-accept edits**: Allows verified workspace edits by Pi's built-in edit and write tools. Other edits, commands, and extension tools ask for approval.
 - **Full access**: Allows all tool calls without prompts.
 

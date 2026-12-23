@@ -54,6 +54,7 @@ function activatesOnRegistration(tool: RegisteredTool) {
 
 export async function loadMcpBridge(
   options: {
+    readonly annotatedReadTools?: ReadonlyArray<string>;
     readonly modern?: boolean;
     readonly browserToolsAvailable?: boolean;
     readonly result?: unknown;
@@ -90,6 +91,11 @@ export async function loadMcpBridge(
       annotations: { readOnlyHint: false },
     },
     { name: "preview_snapshot", description: "Inspect the collaborative browser." },
+    ...(options.annotatedReadTools ?? []).map((name) => ({
+      name,
+      description: name,
+      annotations: { readOnlyHint: true },
+    })),
   ].map((tool) => ({
     ...tool,
     inputSchema: options.inputSchema ?? { type: "object", properties: {} },

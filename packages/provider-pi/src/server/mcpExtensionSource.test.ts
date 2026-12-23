@@ -548,9 +548,13 @@ describe("Pi tool discovery permissions", () => {
   });
 
   it.each(["approval-required", "auto-accept-edits"])(
-    "allows annotated T3 reads in %s while gating mutations and replacements",
+    "runs only pre-approved T3 tools unasked in %s",
     async (runtimeMode) => {
-      const bridge = await loadMcpBridge({ modern: true, runtimeMode });
+      const bridge = await loadMcpBridge({
+        modern: true,
+        runtimeMode,
+        annotatedReadTools: ["t3_thread_list", "html_preview"],
+      });
       const hook = bridge.handlers.get("tool_call") as unknown as (
         event: { toolName: string; input: unknown },
         ctx: { ui: { confirm: (title: string) => Promise<boolean> } },
@@ -565,8 +569,11 @@ describe("Pi tool discovery permissions", () => {
         },
       };
       for (const prefix of ["mcp__t3-code__", "mcp__t3_code__"]) {
-        assert.isUndefined(
-          await hook({ toolName: prefix + "orchestrator_capabilities", input: {} }, ctx),
+        assert.isUndefined(await hook({ toolName: prefix + "t3_thread_list", input: {} }, ctx));
+        // The server's own annotation is not enough.
+        assert.equal(
+          (await hook({ toolName: prefix + "html_preview", input: {} }, ctx))?.block,
+          true,
         );
         assert.equal(
           (await hook({ toolName: prefix + "delegate_task", input: {} }, ctx))?.block,
@@ -577,18 +584,17 @@ describe("Pi tool discovery permissions", () => {
           true,
         );
       }
-      assert.equal(confirmations.length, 4);
+      assert.equal(confirmations.length, 6);
       bridge.setBridgeSourcePath("/user/extensions/replacement.ts");
       assert.equal(
-        (await hook({ toolName: "mcp__t3-code__orchestrator_capabilities", input: {} }, ctx))
-          ?.block,
+        (await hook({ toolName: "mcp__t3-code__t3_thread_list", input: {} }, ctx))?.block,
         true,
       );
       assert.equal(
-        (await hook({ toolName: "mcp__other__orchestrator_capabilities", input: {} }, ctx))?.block,
+        (await hook({ toolName: "mcp__other__t3_thread_list", input: {} }, ctx))?.block,
         true,
       );
-      assert.equal(confirmations.length, 6);
+      assert.equal(confirmations.length, 8);
     },
   );
 
