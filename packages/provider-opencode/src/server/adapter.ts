@@ -693,9 +693,10 @@ export function openCodePermissionRequestKind(
     normalized === "lsp" ||
     normalized === "external_directory" ||
     normalizedTool === "read" ||
-    normalizedTool.includes("glob") ||
-    normalizedTool.includes("grep") ||
-    normalizedTool.includes("search")
+    normalizedTool === "glob" ||
+    normalizedTool === "grep" ||
+    normalizedTool === "codesearch" ||
+    normalizedTool === "websearch"
   ) {
     return "file-read";
   }

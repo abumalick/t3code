@@ -20,9 +20,11 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type ProviderReplayEntry,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { T3_PREAPPROVED_MCP_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
@@ -70,7 +72,7 @@ const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
 const testLayer = AdapterHarness.testLayer();
 
-const policy = (runtimeMode: "full-access" | "approval-required" = "full-access", cwd = WORK) => ({
+const policy = (runtimeMode: RuntimeMode = "full-access", cwd = WORK) => ({
   runtimeMode,
   interactionMode: "default" as const,
   cwd,
@@ -111,9 +113,18 @@ const ev = (
   ...(label === undefined ? {} : { label }),
 });
 
+const T3_SERVER = "t3-code-c26f2f1fb6fbbcc2";
 const mcpRules = [
   rule("t3-code-*", "*", "deny"),
-  rule("t3-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
+  rule(`${T3_SERVER}_*`, "*", "allow"),
+  rule("t3u-*", "*", "deny"),
+];
+const askingMcpRules = (granted: ReadonlyArray<string> = []) => [
+  rule("t3-code-*", "*", "deny"),
+  rule(`${T3_SERVER}_*`, "*", "ask"),
+  ...[...T3_PREAPPROVED_MCP_TOOLS, ...granted].map((tool) =>
+    rule(`${T3_SERVER}_${tool}`, "*", "allow"),
+  ),
   rule("t3u-*", "*", "deny"),
 ];
 const t3Rules = [rule("*", "*", "allow"), ...mcpRules];
@@ -125,7 +136,7 @@ const supervisedRules = [
   rule("edit", "*", "ask"),
   rule("external_directory", "*", "ask"),
   ...buildPaths,
-  ...mcpRules,
+  ...askingMcpRules(),
 ];
 const sessionInfo = (ov: Record<string, unknown> = {}) => ({
   id: SESSION,
@@ -1479,7 +1490,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ...req("session.update", { sessionID: SESSION, permissions: supervisedRules }),
         ...req("session.update", {
           sessionID: CHILD,
-          permissions: [...supervisedRules.slice(0, 3), ...mcpRules],
+          permissions: [...supervisedRules.slice(0, 3), ...askingMcpRules()],
         }),
         ...promptSeq(),
         execOk(),
@@ -1843,6 +1854,132 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal(term.status, "failed");
         assert.include(term.failure?.message ?? "", "asked for a link to open");
       }),
+  );
+
+  it.effect("asks before a T3 tool that acts and keeps its session-wide approval", () =>
+    Effect.gen(function* () {
+      const toolAsk = (id: string, tool: string, input: Record<string, unknown>) => ({
+        id,
+        sessionID: SESSION,
+        action: `${T3_SERVER}_${tool}`,
+        resources: ["*"],
+        save: ["*"],
+        metadata: { input },
+        source: { type: "tool", messageID: "msg_mcp", id: `call_${tool}` },
+      });
+      const asks = [
+        toolAsk("per_upload", "preview_act", {
+          action: "upload",
+          locator: "x".repeat(5_000),
+          paths: ["/home/u/secret.txt"],
+        }),
+        toolAsk("per_search", "t3_thread_search", { query: "token" }),
+        toolAsk("per_delegate", "delegate_task", { task: "Review" }),
+      ] as const;
+      const started = (ask: (typeof asks)[number]) =>
+        ev("session.tool.input.started", {
+          sessionID: SESSION,
+          assistantMessageID: ask.source.messageID,
+          id: ask.source.id,
+          name: ask.action,
+        });
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          started(asks[0]),
+          ev("permission.asked", asks[0]),
+          ...req("session.synthetic", "<any>"),
+          ...req("permission.reply", {
+            sessionID: SESSION,
+            requestID: asks[0].id,
+            decision: "reject",
+            message: "The user declined this request.",
+          }),
+          started(asks[1]),
+          ev("permission.asked", asks[1]),
+          ...permReply(asks[1].id),
+          started(asks[2]),
+          ev("permission.asked", asks[2]),
+          ...req("session.update", {
+            sessionID: SESSION,
+            permissions: [
+              ...supervisedRules.slice(0, 3),
+              rule(asks[2].action, "*", "allow"),
+              ...buildPaths,
+              ...askingMcpRules(["delegate_task"]),
+            ],
+          }),
+          ...permReply(asks[2].id),
+          execOk(),
+        ],
+        { supervised: true },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const prompts: Array<string> = [];
+      for (const [ask, decision] of [
+        [asks[0], "decline"],
+        [asks[1], "accept"],
+        [asks[2], "acceptForSession"],
+      ] as const) {
+        const request = yield* turn.awaitRequest((r) => r.nativeRequestRef?.nativeId === ask.id);
+        assert.equal(request.status, "pending");
+        assert.equal(request.kind, "command");
+        const { turnItem: item } = yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "approval_request" && e.turnItem.requestId === request.id,
+        );
+        assert(item.type === "approval_request");
+        prompts.push(item.prompt ?? "");
+        assert.include(
+          (item.options ?? []).map((option) => option.label),
+          `Allow every ${ask.action.slice(T3_SERVER.length + 1)} request this session`,
+        );
+        yield* turn.respond({ requestId: request.id, decision });
+      }
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const [upload = "", ...others] = prompts;
+      assert.match(upload, /^preview_act: /);
+      assert.include(upload, "/home/u/secret.txt");
+      assert.include(upload, "4600 characters not shown");
+      assert.isBelow(upload.length, 1_000);
+      assert.deepEqual(others, [
+        't3_thread_search: {\n  "query": "token"\n}',
+        'delegate_task: {\n  "task": "Review"\n}',
+      ]);
+    }),
+  );
+
+  it.effect.each([
+    { runtimeMode: "auto-accept-edits", edit: "allow" },
+    { runtimeMode: "auto", edit: "ask" },
+  ] as const)("asks before T3 tools that act in $runtimeMode", ({ runtimeMode, edit }) =>
+    Effect.gen(function* () {
+      const permissions = [
+        rule("shell", "*", "ask"),
+        rule("edit", "*", edit),
+        rule("external_directory", "*", "ask"),
+        ...buildPaths,
+        ...askingMcpRules(),
+      ];
+      const harness = yield* openHarness([
+        ...opening,
+        ...req("agent.list", "<any>", agentList),
+        ...reqData(
+          "session.create",
+          { location: { directory: WORK }, model: "<any>", permissions },
+          sessionInfo({ permissions }),
+        ),
+        ...withInstructions([...promptSeq(), execOk()]),
+      ]);
+      const runtimePolicy = policy(runtimeMode);
+      const thread = yield* harness.ensureThread({
+        threadId,
+        title: TITLE,
+        modelSelection: bigPickle,
+        runtimePolicy,
+      });
+      assert.equal((yield* thread.turn("hi", { runtimePolicy })).terminal.status, "completed");
+    }),
   );
 
   it.effect("allows a thread's extra roots except ones matching siblings", () =>

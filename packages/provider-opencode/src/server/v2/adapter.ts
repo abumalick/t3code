@@ -382,21 +382,31 @@ const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId
 });
 
 /**
- * The rules that keep T3's MCP servers to their own thread, after the mode's:
- * the last matching rule wins, so every thread's T3 server is denied and then
- * this thread's own is allowed again, in every mode. A subagent's session
- * inherits the thread's.
+ * The rules that keep T3's MCP servers to their own thread, after the mode's, as the last match
+ * wins: every T3 server is denied, then this thread's own is allowed in Full access and otherwise
+ * asks, except for pre-approved tools and session grants. A subagent's session inherits them.
  */
 const mcpRules = (
   mcpServerName: string | null,
+  runtimeMode: RulesPolicy["runtimeMode"],
+  grants: ReadonlyArray<Rule>,
   userMcpServers: ReadonlyArray<string>,
   staleUserMcpServers: ReadonlyArray<string>,
 ): ReadonlyArray<Rule> => [
   ...(mcpServerName === null
     ? []
     : [
-        { action: "t3-code-*", resource: "*", effect: "deny" as const },
-        { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
+        rule("t3-code-*", "deny"),
+        ...(runtimeMode === "full-access"
+          ? [rule(`${mcpServerName}_*`, "allow")]
+          : [
+              rule(`${mcpServerName}_*`, "ask"),
+              ...McpProviderSession.T3_PREAPPROVED_MCP_TOOLS.map((tool) =>
+                rule(`${mcpServerName}_${tool}`, "allow"),
+              ),
+              // Repeated here, or the ask above would override them.
+              ...grants.filter((grant) => grant.action.startsWith(`${mcpServerName}_`)),
+            ]),
       ]),
   // Registrations are shared per directory, so another thread's user servers
   // are denied even when this thread has none of its own.
@@ -446,7 +456,13 @@ const sessionRules = (
   // Plan edits are re-allowed only for plan paths; free-tier sessions refuse denied shell/read.
   ...(policy.interactionMode === "plan" ? [rule("edit", "deny")] : []),
   ...paths,
-  ...mcpRules(mcpServerName, userTools.mcpServers, userTools.staleMcpServers),
+  ...mcpRules(
+    mcpServerName,
+    policy.runtimeMode,
+    grants,
+    userTools.mcpServers,
+    userTools.staleMcpServers,
+  ),
   // Skills the user switched off follow every allow, including saved grants.
   ...userTools.disabledSkills.map((name): Rule => ({
     action: "skill",
@@ -472,9 +488,36 @@ const DISMISSED = "The user dismissed this question. Continue without an answer.
 const declinedNote = (action: string, resources: ReadonlyArray<string>) =>
   `The user declined the ${action} request${resources.length === 0 ? "" : ` (${resources.join(", ")})`}. Do not retry it; continue without it or ask the user how to proceed.`;
 
+const cutMiddle = (value: string, max: number) => {
+  if (value.length <= max) return value;
+  const headMax = Math.floor(max * 0.7);
+  const head = splitsSurrogatePair(value, headMax) ? headMax - 1 : headMax;
+  const tailMin = value.length - (max - headMax);
+  const tail = splitsSurrogatePair(value, tailMin) ? tailMin + 1 : tailMin;
+  return `${value.slice(0, head)}... [${tail - head} characters not shown] ...${value.slice(tail)}`;
+};
+
+const mcpToolName = (action: string) =>
+  action.replace(/^(?:t3-code-[0-9a-f]{16}_|t3u-[0-9a-f]{8}-)/, "");
+
+/** OpenCode asks for an MCP tool with only "*" as its resource; what it will do is in the input. */
+const permissionPrompt = ({ action, resources, metadata }: Permission.Request) => {
+  if (resources.length === 0) return action;
+  if (metadata?.input === undefined || resources.some((resource) => resource !== "*")) {
+    return resources.join("\n");
+  }
+  // Each value is cut on its own, so a long one cannot hide a later file path.
+  const input = JSON.stringify(
+    metadata.input,
+    (_key, value) => (typeof value === "string" ? cutMiddle(value, 400) : value),
+    2,
+  );
+  return `${mcpToolName(action)}: ${cutMiddle(input, 4_000)}`;
+};
+
 const sessionGrantLabel = (action: string, save: ReadonlyArray<string>) =>
   save.every((pattern) => pattern === "*")
-    ? `Allow every ${action} request this session`
+    ? `Allow every ${mcpToolName(action)} request this session`
     : `Allow ${save.join(", ")} this session`;
 
 const text = (value: string | undefined, fallback: string) => value?.trim() || fallback;
@@ -2964,7 +3007,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         {
           type: "approval_request",
           requestKind: openCodePermissionRequestKind(data.action, toolName),
-          prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
+          prompt: permissionPrompt(data),
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
