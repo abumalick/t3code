@@ -4,12 +4,15 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
 import assetLinks from "../web/public/.well-known/assetlinks.json";
 
+const hostedEnv = vi.hoisted((): { current: Record<string, string> } => ({ current: {} }));
+
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT, ...hostedEnv.current }),
 }));
 
 afterEach(() => {
+  hostedEnv.current = {};
   vi.unstubAllEnvs();
 });
 
@@ -21,7 +24,7 @@ async function loadConfig(variant: string | undefined) {
 
 it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", async (value) => {
   await expect(loadConfig(value)).rejects.toThrow(
-    "APP_VARIANT must be development, preview, or production.",
+    "APP_VARIANT must be development, preview, production, or hardened.",
   );
 });
 
@@ -42,4 +45,19 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("keeps the hardened build off upstream updates and hosted services", async () => {
+  const config = await loadConfig("hardened");
+  expect(config.updates).toEqual({ enabled: false, checkAutomatically: "NEVER" });
+
+  for (const key of [
+    "T3CODE_RELAY_URL",
+    "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
+    "EXPO_PUBLIC_OTLP_TRACES_TOKEN",
+    "T3CODE_ANDROID_GOOGLE_SERVICES_FILE",
+  ]) {
+    hostedEnv.current = { [key]: "https://hosted.example.com" };
+    await expect(loadConfig("hardened")).rejects.toThrow(`Unset ${key}.`);
+  }
 });
